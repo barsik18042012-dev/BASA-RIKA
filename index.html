@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Basya Mini Arcade — Sniff + Bone Run</title>
+<style>
+  :root{
+    --bg:#0f1220; --card:#161a2b; --ink:#e9ecf1; --muted:#a7b0c3;
+    --accent:#7bd389; --hot:#ff6b6b; --warm:#f7b267; --cold:#4db6e1;
+    --line:#2a3051;
+
+    /* адаптивные размеры */
+    --wrap-max: 900px;                 /* потолок ширины аркады */
+    --pad: clamp(8px, 2vw, 14px);      /* отступы */
+    --chip-fz: clamp(12px, 2.4vw, 14px);
+    --h1-fz: clamp(18px, 3.8vw, 20px);
+    --sub-fz: clamp(11px, 2.8vw, 12px);
+
+    /* размеры виртуальных клавиш */
+    --key-w: clamp(56px, 18vw, 80px);
+    --key-h: clamp(48px, 14vw, 64px);
+    --key-gap: clamp(8px, 2.5vw, 12px);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; display:flex; flex-direction:column; align-items:center; gap:10px;
+    background: radial-gradient(1200px 800px at 50% -10%, #1b2140 0%, #0e1225 45%, #0a0d1a 100%);
+    color:var(--ink); font-family: system-ui, -apple-system, Segoe UI, Roboto, Inter, Arial, sans-serif;
+  }
+  header{
+    margin-top:8px; text-align:center; position:relative; width:100%;
+    max-width:var(--wrap-max); padding:0 var(--pad);
+  }
+  h1{font-size:var(--h1-fz); margin:6px 0 4px}
+  p.sub{margin:0; color:var(--muted); font-size:var(--sub-fz)}
+
+  /* Mute/Unmute */
+  .audio-toggle{
+    position:absolute; right:var(--pad); top:8px;
+    background:#1c2344; border:1px solid var(--line); color:var(--ink);
+    padding:8px 10px; border-radius:12px; cursor:pointer; font-size:14px;
+  }
+
+  /* контейнер игры */
+  #gameWrap{
+    position:relative; display:none; width:100%;
+    max-width:var(--wrap-max); padding:0 var(--pad);
+  }
+
+  /* канвас: фиксированная «виртуальная» геометрия 768×480,
+     визуально тянем ширину, высота авто, логика не ломается */
+  canvas{
+    display:block; width:100%; height:auto; aspect-ratio: 768 / 480;
+    background:#0c1022; border:1px solid var(--line);
+    border-radius:14px; box-shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+
+  /* HUD */
+  .hud{
+    display:flex; gap:12px; align-items:center; flex-wrap:wrap; justify-content:center;
+    width:100%; max-width:var(--wrap-max); padding:0 var(--pad);
+  }
+  .chip{
+    background:var(--card); border:1px solid var(--line);
+    padding:8px 10px; border-radius:12px; font-size:var(--chip-fz);
+    min-width:unset; text-align:center;
+  }
+  .meter{width: clamp(160px, 35vw, 240px); height:10px; background:#20263f; border-radius:8px; overflow:hidden; border:1px solid var(--line)}
+  .meter-fill{height:100%; width:0%; background:linear-gradient(90deg, var(--cold), var(--warm), var(--hot)); transition:width 0.12s linear}
+
+  /* Overlays (меню и выход) */
+  .overlay{position:fixed; inset:0; display:none; align-items:center; justify-content:center; padding:20px;}
+  .scrim{position:absolute; inset:0; background:rgba(6,8,18,.75);}
+  .modal{position:relative; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; width:min(92vw, 520px)}
+  .title{margin:0 0 10px; font-size:20px}
+  .grid{display:grid; gap:10px}
+  .btn{background:#1c2344; color:#e9ecf1; border:1px solid var(--line); padding:12px 14px; border-radius:12px; cursor:pointer; font-size:16px; text-align:center}
+  .btn:hover{filter:brightness(1.05)}
+  .btn.primary{background:#1e2c54; border-color:#33407a}
+  .muted{color:var(--muted); font-size:13px}
+  .row{display:flex; gap:10px; flex-wrap:wrap; justify-content:center}
+
+  /* Победный оверлей в игре */
+  #win{position:absolute; inset:0; display:none; align-items:center; justify-content:center; background:rgba(6,8,18,.7); border-radius:14px; flex-direction:column; padding:var(--pad)}
+  #lovePic{max-width:min(260px, 60%); display:none; margin-bottom:12px;}
+  .card{background:var(--card); border:1px solid var(--line); padding:16px 18px; border-radius:16px; width:min(88vw, 440px); text-align:center}
+  .card h2{margin:0 0 8px}
+
+  /* Кнопки-стрелки (как на клавиатуре), ниже канваса */
+  .controls-bar{
+    display:none; width:100%; max-width:var(--wrap-max);
+    margin:14px auto 10px; padding:0 var(--pad);
+    justify-content:center; align-items:center; gap:12px;
+  }
+  .keys{
+    display:grid;
+    grid-template-columns: var(--key-w) var(--key-w) var(--key-w);
+    grid-template-rows: var(--key-h) var(--key-h);
+    gap: var(--key-gap);
+    justify-items:center; width:100%; max-width:calc(var(--key-w)*3 + var(--key-gap)*2);
+    margin-inline:auto;
+  }
+  .keys .spacer{visibility:hidden}
+  .key{
+    width:var(--key-w); height:var(--key-h);
+    background:linear-gradient(#1b2346, #121835);
+    border:1px solid #2e3a66; border-bottom-width:3px; border-radius:12px;
+    color:#e7ebff; font-weight:700; font-size:clamp(18px, 5vw, 22px);
+    display:flex; align-items:center; justify-content:center;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 6px 14px rgba(0,0,0,.25);
+    user-select:none; touch-action:none; cursor:pointer;
+  }
+  .key:active{transform:translateY(1px)}
+  .key kbd{
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: clamp(16px, 4.2vw, 18px); background:#0c1128; padding:4px 10px; border-radius:8px; border:1px solid #24305c;
+  }
+</style>
+</head>
+<body>
+  <header>
+    <h1>🐾 Basya Mini Arcade</h1>
+    <p class="sub">Игры: «Найди Рику» и «Basya Bone Run». В Bone Run теперь настоящая дорога 🚗</p>
+    <button id="btnAudio" class="audio-toggle" aria-pressed="false" title="Вкл/Выкл звук">🔊 Звук</button>
+  </header>
+
+  <!-- Аудио-треки -->
+  <audio id="musicMenu"   src="assets/MENY.mp3"  preload="auto" loop></audio>
+  <audio id="musicRika"   src="assets/GAME1.mp3" preload="auto" loop></audio>
+  <audio id="musicRunner" src="assets/GAME2.mp3" preload="auto" loop></audio>
+
+  <!-- Главное меню -->
+  <div id="menuMain" class="overlay" style="display:flex">
+    <div class="scrim"></div>
+    <div class="modal">
+      <h2 class="title">Главное меню</h2>
+      <div class="grid">
+        <button id="btnPlay" class="btn primary">Играть</button>
+        <button id="btnExit" class="btn">Выйти</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Меню игр -->
+  <div id="menuGames" class="overlay">
+    <div class="scrim"></div>
+    <div class="modal">
+      <h2 class="title">Выбор игры</h2>
+      <div class="grid">
+        <button id="btnGameFindRika" class="btn primary">ИГРА НАЙДИ РИКУ</button>
+        <button id="btnGameBoneRun" class="btn primary">BASYA BONE RUN</button>
+        <button id="btnBackToMain" class="btn">← Назад</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Экран выхода -->
+  <div id="menuExit" class="overlay">
+    <div class="scrim"></div>
+    <div class="modal" style="text-align:center">
+      <h2 class="title">Пока! 👋</h2>
+      <p class="muted">Закрой вкладку или вернись в меню.</p>
+      <div class="row" style="margin-top:10px">
+        <button id="btnReturn" class="btn">Вернуться</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- HUD -->
+  <div id="hudBar" class="hud" style="display:none">
+    <div id="status" class="chip">Ищи Rika →</div>
+
+    <div id="sniffChip" class="chip" style="display:flex; align-items:center; gap:8px;">
+      <span style="font-size:12px;color:var(--muted)">Нюх:</span>
+      <div class="meter"><div id="meterFill" class="meter-fill"></div></div>
+    </div>
+
+    <div id="scoreChip" class="chip" style="display:none">Счёт: 0</div>
+    <div id="livesChip" class="chip" style="display:none">Жизни: 3</div>
+
+    <div id="timer" class="chip">00:00.0</div>
+    <div id="best" class="chip" style="display:none"></div>
+  </div>
+
+  <!-- Игровое поле -->
+  <div id="gameWrap">
+    <canvas id="game" width="768" height="480"></canvas>
+
+    <div id="win">
+      <img id="lovePic" src="assets/LOVE.png" alt="Love dogs" />
+      <div class="card">
+        <h2 id="winTitle">Готово! 🎉</h2>
+        <p id="summary" style="margin-top:0"></p>
+        <div class="row" style="margin-top:10px">
+          <button id="again" class="btn primary">Ещё раз</button>
+          <button id="btnGamesFromWin" class="btn">В меню игр</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ПАНЕЛЬ СТРЕЛОК НИЖЕ КАНВАСА -->
+  <div id="controlsBar" class="controls-bar" aria-hidden="true">
+    <div class="keys">
+      <div class="spacer"></div>
+      <button class="key" data-dir="up" aria-label="Вверх"><kbd>↑</kbd></button>
+      <div class="spacer"></div>
+
+      <button class="key" data-dir="left" aria-label="Влево"><kbd>←</kbd></button>
+      <button class="key" data-dir="down" aria-label="Вниз"><kbd>↓</kbd></button>
+      <button class="key" data-dir="right" aria-label="Вправо"><kbd>→</kbd></button>
+    </div>
+  </div>
+
+<script>
+(()=>{
+
+  /* ===== небольшая адаптивная настройка =====
+     1) Канвас тянем стилями (width:100%), логика остаётся в базовых 768×480.
+     2) Кнопки и HUD уже масштабируются через CSS clamp().
+     3) На очень узких экранах прячем «нюх-метр» в runner-режиме (и наоборот) — это уже делаем ниже. */
+
+  // ====== AUDIO ======
+  const aMenu   = document.getElementById('musicMenu');
+  const aRika   = document.getElementById('musicRika');
+  const aRunner = document.getElementById('musicRunner');
+  const btnAudio = document.getElementById('btnAudio');
+  let audioMuted = false;
+  let audioUnlocked = false;
+
+  function pauseAll(){
+    [aMenu, aRika, aRunner].forEach(a=>{ try{ a.pause(); }catch{} });
+  }
+  async function playOnly(track){
+    const map = { menu:aMenu, rika:aRika, runner:aRunner };
+    const a = map[track];
+    if(!a) return;
+    pauseAll();
+    a.muted = audioMuted;
+    try{ await a.play(); }catch(e){ /* autoplay может быть заблокирован до клика */ }
+  }
+  const unlock = async ()=>{
+    if(audioUnlocked) return;
+    audioUnlocked = true;
+    await playOnly('menu');
+    window.removeEventListener('pointerdown', unlock);
+    window.removeEventListener('keydown', unlock);
+  };
+  window.addEventListener('pointerdown', unlock);
+  window.addEventListener('keydown', unlock);
+
+  btnAudio.addEventListener('click', ()=>{
+    audioMuted = !audioMuted;
+    [aMenu, aRika, aRunner].forEach(a=> a.muted = audioMuted);
+    btnAudio.textContent = audioMuted ? '🔇 Без звука' : '🔊 Звук';
+    btnAudio.setAttribute('aria-pressed', String(!audioMuted));
+  });
+
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.hidden){ pauseAll(); }
+    else{
+      if(state.mode==='rika' && state.running) playOnly('rika');
+      else if(state.mode==='runner' && state.running) playOnly('runner');
+      else playOnly('menu');
+    }
+  });
+
+  // ===== MENUS =====
+  const menuMain = document.getElementById('menuMain');
+  const menuGames = document.getElementById('menuGames');
+  const menuExit = document.getElementById('menuExit');
+  const hudBar = document.getElementById('hudBar');
+  const gameWrap = document.getElementById('gameWrap');
+  const controlsBar = document.getElementById('controlsBar');
+
+  const btnPlay = document.getElementById('btnPlay');
+  const btnExit = document.getElementById('btnExit');
+  const btnReturn = document.getElementById('btnReturn');
+  const btnBackToMain = document.getElementById('btnBackToMain');
+  const btnGameFindRika = document.getElementById('btnGameFindRika');
+  const btnGameBoneRun = document.getElementById('btnGameBoneRun');
+  const btnGamesFromWin = document.getElementById('btnGamesFromWin');
+
+  function show(el){ el.style.display='flex'; }
+  function hide(el){ el.style.display='none'; }
+
+  btnPlay.addEventListener('click', ()=>{ hide(menuMain); show(menuGames); playOnly('menu'); });
+  btnExit.addEventListener('click', ()=>{ hide(menuMain); show(menuExit); playOnly('menu'); });
+  btnReturn.addEventListener('click', ()=>{ hide(menuExit); show(menuMain); playOnly('menu'); });
+  btnBackToMain.addEventListener('click', ()=>{ hide(menuGames); show(menuMain); playOnly('menu'); });
+
+  btnGameFindRika.addEventListener('click', ()=>{
+    setupUI('rika');
+    startRika();
+    playOnly('rika');
+  });
+
+  btnGameBoneRun.addEventListener('click', ()=>{
+    setupUI('runner');
+    startRunner();
+    playOnly('runner');
+  });
+
+  btnGamesFromWin.addEventListener('click', ()=>{
+    hide(win);
+    hudBar.style.display='none';
+    gameWrap.style.display='none';
+    controlsBar.style.display='none';
+    show(menuGames);
+    playOnly('menu');
+  });
+
+  function setupUI(mode){
+    state.mode = mode;
+    hide(menuGames);
+    hudBar.style.display='flex';
+    gameWrap.style.display='block';
+    controlsBar.style.display='flex';
+
+    if(mode==='rika'){
+      document.getElementById('sniffChip').style.display='flex';
+      document.getElementById('scoreChip').style.display='none';
+      document.getElementById('livesChip').style.display='none';
+      statusEl.textContent = 'Ищи Rika →';
+    } else if(mode==='runner'){
+      document.getElementById('sniffChip').style.display='none';
+      document.getElementById('scoreChip').style.display='inline-block';
+      document.getElementById('livesChip').style.display='inline-block';
+      statusEl.textContent = 'Basya Bone Run';
+    }
+  }
+
+  // ===== SPRITES =====
+  const basyaRight = new Image(); basyaRight.src = 'assets/BASAR.png';
+  const basyaLeft  = new Image(); basyaLeft.src  = 'assets/BASAL.png';
+  const rikaImg    = new Image(); rikaImg.src    = 'assets/LOVE.png';
+  const boneImg = new Image(); boneImg.src = 'assets/PPP.png';
+  const obstacleImg = new Image(); obstacleImg.src = 'assets/GGG.png';
+
+  // ===== CANVAS / GRID =====
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const tile = 48;                               // логическая клетка (не меняем)
+  const cols = (canvas.width / tile) | 0;        // 768/48 = 16
+  const rows = (canvas.height / tile) | 0;       // 480/48 = 10
+
+  const level = [
+    "1111111111111111",
+    "1000000000100001",
+    "1011110011101101",
+    "1000010000000001",
+    "1011011110110101",
+    "1000001000000001",
+    "1011101110111101",
+    "1000000000000001",
+    "1011111011111101",
+    "1111111111111111",
+  ].map(r=>r.split('').map(n=>n==='1'?1:0));
+
+  const isWall=(gx,gy)=> level[gy]?.[gx]===1;
+
+  // ===== HUD refs =====
+  const statusEl = document.getElementById('status');
+  const meterFill = document.getElementById('meterFill');
+  const timerEl = document.getElementById('timer');
+  const bestEl = document.getElementById('best');
+  const scoreChip = document.getElementById('scoreChip');
+  const livesChip = document.getElementById('livesChip');
+  const win = document.getElementById('win');
+  const winTitle = document.getElementById('winTitle');
+  const summary = document.getElementById('summary');
+  const lovePic = document.getElementById('lovePic');
+  const again = document.getElementById('again');
+
+  // ===== INPUT =====
+  const keys = new Set();
+  const touchDirs = new Set();
+  addEventListener('keydown', e=>{ if(state.running){ keys.add(e.code); }});
+  addEventListener('keyup',   e=>{ keys.delete(e.code); });
+
+  document.querySelectorAll('.key[data-dir]').forEach(btn=>{
+    const map = {up:'ArrowUp',down:'ArrowDown',left:'ArrowLeft',right:'ArrowRight'};
+    const code = map[btn.dataset.dir];
+    const down = e=>{ e.preventDefault(); touchDirs.add(code); };
+    const up   = e=>{ e.preventDefault(); touchDirs.delete(code); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointerleave', up);
+    btn.addEventListener('pointercancel', up);
+  });
+
+  // ===== COMMON STATE =====
+  const state = {
+    mode: null,        // 'rika' | 'runner'
+    running: false,
+    // rika mode
+    player: null, rika:null, found:false, playerDir:'right',
+    startTime:0, elapsed:0, best: Number(localStorage.getItem('bestTime')||0),
+    // runner mode
+    run: null
+  };
+
+  // ===== UTILS =====
+  function rnd(a,b){ return Math.floor(Math.random()*(b-a+1))+a; }
+  function formatMs(ms){
+    const t=Math.max(0,ms|0), m=Math.floor(t/60000), s=Math.floor((t%60000)/1000), d=Math.floor((t%1000)/100);
+    return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${d}`;
+  }
+  function roundRect(c, x,y,w,h,r){
+    c.beginPath();
+    c.moveTo(x+r,y);
+    c.arcTo(x+w,y, x+w,y+h, r);
+    c.arcTo(x+w,y+h, x,y+h, r);
+    c.arcTo(x,y+h, x,y, r);
+    c.arcTo(x,y, x+w,y, r);
+    c.closePath();
+  }
+
+  // ======= "Найди Рику" =======
+  const freeTiles = [];
+  for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) if(!isWall(x,y)) freeTiles.push({x,y});
+
+  const pickFreeTile = (avoid)=>{
+    let t, tries=0;
+    do{
+      t = freeTiles[rnd(0, freeTiles.length-1)];
+      tries++;
+      if(!avoid) break;
+    } while(tries<500 && Math.hypot((t.x-avoid.x),(t.y-avoid.y))<5);
+    return {x:t.x, y:t.y};
+  };
+
+  const makeEntity = (tp)=>({ x: tp.x*tile+tile/2, y: tp.y*tile+tile/2, r: 16, speed: 165 });
+
+  function startRika(){
+    state.running = true;
+    keys.clear(); touchDirs.clear();
+
+    const p = pickFreeTile();
+    state.player = makeEntity(p);
+    const r = pickFreeTile(p);
+    state.rika = makeEntity(r);
+
+    state.startTime = performance.now();
+    state.elapsed = 0;
+    state.found = false;
+    state.playerDir = 'right';
+
+    lovePic.style.display='none';
+    win.style.display='none';
+    updateHUD_Rika();
+  }
+
+  function updateHUD_Rika(){
+    timerEl.textContent = formatMs(state.elapsed);
+    if(state.best>0){ bestEl.style.display='block'; bestEl.textContent = `Лучший: ${formatMs(state.best)}`; }
+    else bestEl.style.display='none';
+  }
+
+  function collides(x,y,r){
+    const L=Math.floor((x-r)/tile), R=Math.floor((x+r)/tile);
+    const T=Math.floor((y-r)/tile), B=Math.floor((y+r)/tile);
+    for(let gy=T; gy<=B; gy++) for(let gx=L; gx<=R; gx++) if(isWall(gx,gy)) return true; return false;
+  }
+  function dirFromInput(){
+    const press = k => keys.has(k) || touchDirs.has(k);
+    let dx=0, dy=0;
+    if(press('ArrowLeft') || press('KeyA'))  dx--;
+    if(press('ArrowRight')|| press('KeyD'))  dx++;
+    if(press('ArrowUp')   || press('KeyW'))  dy--;
+    if(press('ArrowDown') || press('KeyS'))  dy++;
+    return {dx,dy};
+  }
+  function stepMove(ent, dx, dy, dt){
+    const spd=ent.speed*dt, mag=Math.hypot(dx,dy)||1; dx/=mag; dy/=mag;
+    let nx=ent.x+dx*spd; if(!collides(nx, ent.y, ent.r)) ent.x=nx;
+    let ny=ent.y+dy*spd; if(!collides(ent.x, ny, ent.r)) ent.y=ny;
+    if(dx>0) state.playerDir='right'; else if(dx<0) state.playerDir='left';
+  }
+  function scentMeter(){
+    const maxDist = Math.hypot(canvas.width, canvas.height);
+    const d = Math.hypot(state.player.x-state.rika.x, state.player.y-state.rika.y);
+    const v = 1 - Math.min(1, d/(maxDist*0.7));
+    meterFill.style.width = `${Math.round(v*100)}%`;
+    statusEl.textContent = v>0.75?'🔥 Горячо!':(v>0.45?'♨ Теплее':'❄ Холодно');
+  }
+  function drawRika(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    // grid
+    ctx.save(); ctx.globalAlpha=.06; ctx.strokeStyle='#cbd4ff';
+    for(let x=0;x<=cols;x++){ ctx.beginPath(); ctx.moveTo(x*tile,0); ctx.lineTo(x*tile,canvas.height); ctx.stroke(); }
+    for(let y=0;y<=rows;y++){ ctx.beginPath(); ctx.moveTo(0,y*tile); ctx.lineTo(canvas.width,y*tile); ctx.stroke(); }
+    ctx.restore();
+    // walls
+    for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) if(isWall(x,y)){
+      const px=x*tile, py=y*tile;
+      ctx.fillStyle='#1c2344'; roundRect(ctx, px+4, py+4, tile-8, tile-8, 10); ctx.fill();
+      ctx.strokeStyle='#283063'; ctx.stroke();
+    }
+    // Rika — невидима до победы
+    if(state.found && rikaImg.complete && rikaImg.naturalWidth){
+      ctx.drawImage(rikaImg, state.rika.x-24, state.rika.y-24, 48, 48);
+    }
+    // Basya
+    const sprite = (state.playerDir==='right' ? basyaRight : basyaLeft);
+    if(sprite.complete && sprite.naturalWidth){
+      ctx.drawImage(sprite, state.player.x-24, state.player.y-24, 48, 48);
+    } else {
+      ctx.fillStyle = '#d9a87e'; ctx.beginPath(); ctx.arc(state.player.x, state.player.y, 12, 0, Math.PI*2); ctx.fill();
+    }
+    scentMeter();
+  }
+  function winRika(){
+    summary.innerHTML = `Время: <b>${formatMs(state.elapsed)}</b>`;
+    lovePic.style.display='block';
+    winTitle.textContent='Нашёл Рику! 🎉';
+    win.style.display='flex';
+    pauseAll(); playOnly('menu');
+  }
+
+  // ======= Basya Bone Run (дорога) =======
+  function startRunner(){
+    state.running = true;
+    keys.clear(); touchDirs.clear();
+    lovePic.style.display='none';
+    win.style.display='none';
+
+    const roadTop = canvas.height * 0.28;
+    const roadH   = canvas.height * 0.48;
+    const lanes   = 3;
+    const laneGap = roadH / lanes;
+    const laneYs  = Array.from({length:lanes}, (_,i)=> roadTop + laneGap*(i+0.5));
+
+    state.run = {
+      roadTop, roadH, lanes, laneYs,
+      lane: 1,
+      px: 140, py: laneYs[1], pr: 18, pdir:'right',
+      speed: 240,
+      t0: performance.now(), dur: 60000,
+      score: 0, lives: 3,
+      invul: 0,
+      obstacles: [], bones: [],
+      spawnObsIn: 0, spawnBoneIn: 0,
+      dashOffset: 0, postOffset: 0
+    };
+    updateHUD_Runner();
+  }
+
+  function updateHUD_Runner(){
+    scoreChip.textContent = `Счёт: ${state.run.score}`;
+    livesChip.textContent = `Жизни: ${state.run.lives}`;
+  }
+
+  function runnerInput(){
+    let up = (keys.has('ArrowUp') || keys.has('KeyW') || touchDirs.has('ArrowUp'));
+    let down = (keys.has('ArrowDown') || keys.has('KeyS') || touchDirs.has('ArrowDown'));
+    if(up){ changeLane(-1); touchDirs.delete('ArrowUp'); }
+    if(down){ changeLane(+1); touchDirs.delete('ArrowDown'); }
+  }
+  function changeLane(dir){
+    const r = state.run;
+    r.lane = Math.max(0, Math.min(r.lane + dir, r.lanes-1));
+    r.py = r.laneYs[r.lane];
+  }
+
+  function spawnRunner(dt){
+    const r = state.run;
+    r.spawnObsIn -= dt;
+    r.spawnBoneIn -= dt;
+    if(r.spawnObsIn <= 0){
+      const ly = r.laneYs[rnd(0, r.lanes-1)];
+      r.obstacles.push({ x: canvas.width + 50, y: ly, w: 48, h: 48, type:'img' });
+      r.spawnObsIn = rnd(900, 1500) / 1000;
+    }
+    if(r.spawnBoneIn <= 0){
+      const ly = r.laneYs[rnd(0, r.lanes-1)];
+      r.bones.push({ x: canvas.width + 50, y: ly, r: 16, taken:false });
+      r.spawnBoneIn = rnd(600, 1100) / 1000;
+    }
+  }
+
+  function runnerStep(dt){
+    const r = state.run;
+    r.invul = Math.max(0, r.invul - dt);
+
+    runnerInput();
+
+    r.dashOffset = (r.dashOffset + r.speed*dt) % 80;
+    r.postOffset = (r.postOffset + r.speed*dt*0.9) % 120;
+
+    const vx = r.speed * dt;
+    r.obstacles.forEach(o=> o.x -= vx);
+    r.bones.forEach(b=> b.x -= vx);
+
+    r.bones.forEach(b=>{
+      if(b.taken) return;
+      if(Math.hypot((r.px - b.x), (r.py - b.y)) < (r.pr + b.r)){
+        b.taken = true;
+        r.score += 1;
+        updateHUD_Runner();
+      }
+    });
+    r.bones = r.bones.filter(b => b.x > -60 && !b.taken);
+
+    r.obstacles.forEach(o=>{
+      if(r.invul>0) return;
+      const cx = Math.max(o.x - o.w/2, Math.min(r.px, o.x + o.w/2));
+      const cy = Math.max(o.y - o.h/2, Math.min(r.py, o.y + o.h/2));
+      const dist = Math.hypot(r.px - cx, r.py - cy);
+      if(dist < r.pr){
+        r.lives -= 1; r.invul = 1.0;
+        updateHUD_Runner();
+      }
+    });
+    r.obstacles = r.obstacles.filter(o => o.x > -70);
+
+    r.speed = Math.min(440, r.speed + 8*dt);
+
+    const t = performance.now() - r.t0;
+    state.elapsed = t;
+
+    if(r.lives <= 0 || t >= r.dur){
+      state.running = false;
+      winTitle.textContent = (r.lives<=0) ? 'Упс! Игра окончена 💥' : 'Время вышло ⏱️';
+      summary.innerHTML = `Счёт: <b>${r.score}</b>`;
+      lovePic.style.display='none';
+      win.style.display='flex';
+      pauseAll(); playOnly('menu');
+    }
+  }
+
+  function drawRunner(){
+    const r = state.run;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    // 1) Обочины (трава)
+    ctx.fillStyle = '#0b2a1f';
+    ctx.fillRect(0, 0, canvas.width, r.roadTop);
+    ctx.fillRect(0, r.roadTop + r.roadH, canvas.width, canvas.height - (r.roadTop + r.roadH));
+
+    // 2) Асфальт
+    ctx.fillStyle = '#2b2f37';
+    ctx.fillRect(0, r.roadTop, canvas.width, r.roadH);
+
+    // 3) Края дороги
+    ctx.fillStyle = '#1e2229';
+    ctx.fillRect(0, r.roadTop - 6, canvas.width, 6);
+    ctx.fillRect(0, r.roadTop + r.roadH, canvas.width, 6);
+
+    // 4) Разметка
+    const dashLen = 36, dashGap = 44;
+    ctx.fillStyle = '#dfe6f3';
+    for(let i=1;i<r.lanes;i++){
+      const y = r.roadTop + (r.roadH/r.lanes)*i - 2;
+      for(let x = -r.dashOffset; x < canvas.width + dashLen; x += (dashLen + dashGap)){
+        ctx.fillRect(x, y, dashLen, 4);
+      }
+    }
+
+    // 5) Столбики
+    ctx.fillStyle = '#c2d5c9';
+    for(let x = canvas.width - r.postOffset; x > -20; x -= 120){
+      ctx.fillRect(x, r.roadTop - 10, 6, 10);
+      ctx.fillRect(x, r.roadTop + r.roadH, 6, 10);
+    }
+
+    // 6) Кости (PNG)
+    r.bones.forEach(b=>{
+      if(b.taken) return;
+      if(boneImg.complete && boneImg.naturalWidth){
+        ctx.drawImage(boneImg, b.x-16, b.y-16, 32, 32);
+      }
+    });
+
+    // 7) Препятствия (PNG)
+    r.obstacles.forEach(o=>{
+      if(obstacleImg.complete && obstacleImg.naturalWidth){
+        ctx.drawImage(obstacleImg, o.x-24, o.y-24, 48, 48);
+      }
+    });
+
+    // 8) Игрок
+    const sprite = r.pdir==='right'? basyaRight : basyaLeft;
+    if(sprite.complete && sprite.naturalWidth){
+      if(r.invul<=0 || Math.floor(performance.now()/100)%2===0){
+        ctx.drawImage(sprite, r.px-24, r.py-24, 48, 48);
+      }
+    } else {
+      ctx.fillStyle='#d9a87e';
+      if(r.invul<=0 || Math.floor(performance.now()/100)%2===0){
+        ctx.beginPath(); ctx.arc(r.px, r.py, r.pr, 0, Math.PI*2); ctx.fill();
+      }
+    }
+  }
+
+  // ===== LOOP =====
+  let last = performance.now();
+  function loop(now){
+    const dt = Math.min(1/30, (now-last)/1000); last = now;
+
+    if(state.mode==='rika' && state.running){
+      state.elapsed = now - state.startTime;
+      const {dx,dy} = dirFromInput();
+      stepMove(state.player, dx, dy, dt);
+
+      if(Math.hypot(state.player.x-state.rika.x, state.player.y-state.rika.y) < (state.player.r + 14)){
+        state.found = true;
+        if(state.best===0 || state.elapsed < state.best){
+          state.best = state.elapsed; localStorage.setItem('bestTime', state.best);
+        }
+        winRika();
+        state.running = false;
+      }
+      drawRika();
+      updateHUD_Rika();
+    }
+
+    if(state.mode==='runner' && state.running){
+      spawnRunner(dt);
+      runnerStep(dt);
+      drawRunner();
+      const remain = Math.max(0, state.run.dur - state.elapsed);
+      timerEl.textContent = formatMs(remain);
+    }
+
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
